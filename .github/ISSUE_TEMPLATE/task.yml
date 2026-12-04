@@ -33,7 +33,7 @@ body:
       label: 范围外
       description: 这次明确不做什么？
     validations:
-      required: false
+      required: true
 
   - type: textarea
     id: acceptance
@@ -52,4 +52,4 @@ body:
       label: 风险
       description: 可能影响哪些功能或用户？
     validations:
-      required: false
+      required: true
