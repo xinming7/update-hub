@@ -65,3 +65,42 @@ emit 交给 Workers bundler；无前端框架，仪表盘是内嵌的 HTML/CSS/J
 ## 相关
 - 详细档案：`/Users/liujiaming/Documents/deepseek-harness/default-workspace/project-kb/update-hub.md`
 - 项目总索引：`/Users/liujiaming/Documents/deepseek-harness/default-workspace/project-kb/INDEX.md`
+
+## GitHub 交付流程（强制）
+
+以下流程适用于所有非 trivial 的代码改动。纯 typo、格式化或单行文档修正可以跳过 Issue，但仍需创建 PR；不确定是否 trivial 时按非 trivial 处理。
+
+1. 开始开发前先搜索是否已有相关 Issue；没有则先创建 Issue。
+2. 禁止直接 push 到 `main`，从 Issue 创建独立分支，命名格式为 `<type>/<issue-number>-<short-slug>`。
+3. 首次有效提交后立即创建 Draft PR。
+4. PR 必须关联 Issue，并在正文中写明变更摘要、验证方式和风险与回滚。
+5. 开发过程中的关键决策、测试结果和阻塞项必须更新到 PR 描述或 PR 评论，不能只留在聊天记录里。
+6. 完成前必须运行相关测试、自查完整 diff、更新 PR 描述并处理所有 review comments。
+7. 未经用户明确同意不得合并 PR。
+8. 没有 Issue 和 PR 链接，不得报告任务完成。
+
+### Issue 最低内容
+
+- 背景或问题
+- 目标
+- 范围内
+- 范围外
+- 验收标准
+- 风险
+
+### PR 最低内容
+
+- `Closes #<issue-number>`
+- 变更摘要
+- 测试方式
+- 风险与回滚方式
+
+### Code Review Rules
+
+- 优先检查正确性、边界条件、错误处理、数据一致性和回归风险。
+- 只报告可能导致错误、安全问题、数据丢失或接口破坏的问题。
+- 新行为必须有对应测试；测试必须验证真实行为，不能只验证 mock 调用。
+- 不评论纯格式问题，格式交给 CI。
+- 不把个人偏好当成阻塞问题。
+- 发现 breaking change 时，必须明确标注。
+- 合并前必须满足：CI 通过、所有 review thread 已解决、PR 描述与最终 diff 一致。
