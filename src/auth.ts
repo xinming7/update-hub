@@ -1,15 +1,15 @@
 import { Context, MiddlewareHandler } from 'hono';
 import type { Env } from './types';
+import { isTokenScope, type TokenScope } from './domain';
 
 export type AppVariables = {
-  tokenScopes: string[];
+  tokenScopes: TokenScope[];
   tokenId?: number;
   tokenLastUsed?: string;
 };
 export type AppEnv = { Bindings: Env; Variables: AppVariables };
 export type AppContext = Context<AppEnv>;
 
-const VALID_SCOPES = new Set(['read', 'write', 'admin']);
 
 // ── 认证失败限速（防口令 / Token 爆破） ────────────────────────
 
@@ -64,20 +64,20 @@ export function parseDbTime(ts: string): number {
 }
 
 /** 规范化 scopes：非法输入返回 null */
-export function normalizeScopes(input: unknown): string[] | null {
+export function normalizeScopes(input: unknown): TokenScope[] | null {
   if (input === undefined) return ['read', 'write'];
   if (!Array.isArray(input) || input.length === 0) return null;
-  const out = new Set<string>();
+  const out = new Set<TokenScope>();
   for (const s of input) {
-    if (typeof s !== 'string' || !VALID_SCOPES.has(s)) return null;
+    if (!isTokenScope(s)) return null;
     out.add(s);
   }
   return [...out];
 }
 
 /** 是否拥有某权限（admin 视为拥有全部权限） */
-export function hasScope(c: AppContext, scope: string): boolean {
-  const scopes = c.get('tokenScopes') as string[] | undefined;
+export function hasScope(c: AppContext, scope: TokenScope): boolean {
+  const scopes = c.get('tokenScopes');
   return !!scopes && (scopes.includes('admin') || scopes.includes(scope));
 }
 
@@ -126,10 +126,10 @@ async function findDbToken(env: Env, token: string): Promise<TokenRow | null> {
 }
 
 function setTokenVars(c: AppContext, row: TokenRow) {
-  let scopes: string[] = [];
+  let scopes: TokenScope[] = [];
   try {
     const parsed = JSON.parse(row.scopes);
-    if (Array.isArray(parsed)) scopes = parsed.filter((s): s is string => typeof s === 'string' && VALID_SCOPES.has(s));
+    if (Array.isArray(parsed)) scopes = parsed.filter(isTokenScope);
   } catch {
     scopes = [];
   }

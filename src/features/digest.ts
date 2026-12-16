@@ -156,6 +156,7 @@ export function formatWeeklyDigestText(digest: DailyDigest): string {
 }
 
 /** Telegram 每周汇总推送 */
+/** GitHub Actions 通过 POST /api/cron/trigger（type=weekly）调用。 */
 export async function sendTelegramWeeklyDigest(env: Env): Promise<void> {
   const token = env.TELEGRAM_BOT_TOKEN;
   const chatId = env.TELEGRAM_CHAT_ID;
@@ -188,7 +189,8 @@ export async function sendTelegramWeeklyDigest(env: Env): Promise<void> {
 
 /** Telegram 每日汇总推送（可选功能）。
  * 需要配置 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID，否则静默跳过。
- * 若同时启用了 apple-update-checker 的 daily-digest 工作流，请二选一，避免重复推送。
+ * GitHub Actions 通过 /api/cron/trigger 调用；若 apple-update-checker 的
+ * daily-digest.yml 也推同一汇总，请二选一，避免重复推送。
  */
 export async function sendTelegramDigest(env: Env): Promise<void> {
   const token = env.TELEGRAM_BOT_TOKEN;

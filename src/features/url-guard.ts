@@ -52,7 +52,10 @@ export function embeddedIpv4(host: string): string | null {
 
 /**
  * Webhook URL 校验：只允许 http/https，拒绝内网/回环/链路本地地址（防 SSRF）
- * 返回规范化后的 URL 字符串，非法返回 null
+ * 返回规范化后的 URL 字符串，非法返回 null。
+ *
+ * 限制：只检查字面主机名/IP，不做 DNS 解析，因此无法防御 DNS rebinding；
+ * 高安全场景需要配合出网代理白名单。
  */
 export function validateWebhookUrl(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > 2048) return null;

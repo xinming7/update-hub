@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { Env, Project, Update } from './types';
+import { PROJECT_TYPES, UPDATE_STATUSES, isProjectType, isUpdateStatus } from './domain';
+import { resolveCorsOrigin } from './cors';
 import {
   authRead, authWrite, authAdmin, authAny, timingSafeEqualStr,
   hasScope, requireRead, requireWrite, sha256Hex, normalizeScopes,
@@ -15,8 +17,6 @@ import { notifySubscribers, createSubscription, unsubscribeByToken, isValidEmail
 import { calculateHealthScore, refreshAllHealthScores, cleanupOldData } from './features/health';
 import { buildDailyDigest, sendTelegramDigest, sendTelegramWeeklyDigest } from './features/digest';
 
-const VALID_STATUSES = new Set(['ok', 'changed', 'error', 'warning']);
-const VALID_TYPES = new Set(['generic', 'version', 'content', 'status']);
 const NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 const app = new Hono<AppEnv>();
@@ -114,13 +114,7 @@ app.use('/api/*', async (c, next) => {
 
 // CORS：默认只允许同源，可通过 CORS_ORIGIN 追加白名单
 app.use('/api/*', cors({
-  origin: (origin, c) => {
-    if (!origin) return '';
-    const host = c.req.header('host');
-    if (host && (origin === `https://${host}` || origin === `http://${host}`)) return origin;
-    const extra: string[] = String(c.env?.CORS_ORIGIN || '').split(',').map((s: string) => s.trim()).filter(Boolean);
-    return extra.includes(origin) ? origin : '';
-  },
+  origin: (origin, c) => resolveCorsOrigin(origin, c.req.header('host'), c.env?.CORS_ORIGIN),
 }));
 
 // ─────────── 前端页面 ───────────
@@ -209,8 +203,8 @@ app.post('/api/projects', authWrite, async (c) => {
   if (label !== undefined && (typeof label !== 'string' || label.length > 100)) {
     return c.json({ error: 'label 不能超过 100 字符' }, 400);
   }
-  if (!VALID_TYPES.has(projectType)) {
-    return c.json({ error: `type 无效，可选值: ${[...VALID_TYPES].join(', ')}` }, 400);
+  if (!isProjectType(projectType)) {
+    return c.json({ error: `type 无效，可选值: ${PROJECT_TYPES.join(', ')}` }, 400);
   }
   if (!isValidIcon(icon)) {
     return c.json({ error: 'icon 无效：最多 16 个字符，且不能包含 < > & " \' 等特殊字符' }, 400);
@@ -241,7 +235,7 @@ app.patch('/api/projects/:id', authWrite, async (c) => {
     sets.push('label = ?'); vals.push(body!.label);
   }
   if (body!.type !== undefined) {
-    if (!VALID_TYPES.has(body!.type)) return c.json({ error: `type 无效，可选值: ${[...VALID_TYPES].join(', ')}` }, 400);
+    if (!isProjectType(body!.type)) return c.json({ error: `type 无效，可选值: ${PROJECT_TYPES.join(', ')}` }, 400);
     sets.push('type = ?'); vals.push(body!.type);
   }
   if (body!.icon !== undefined) {
@@ -280,6 +274,7 @@ app.delete('/api/projects/:id', authWrite, async (c) => {
 
 // ─────────── 更新上报 / 查询 ───────────
 
+// 对外契约：apple-update-checker 与 github-repo-watcher 调用本端点；去重响应保持 200 + deduplicated:true。
 app.post('/api/projects/:name/updates', authWrite, async (c) => {
   const name = c.req.param('name');
   const project = await c.env.DB.prepare('SELECT id FROM projects WHERE name = ?').bind(name).first<{ id: number }>();
@@ -292,8 +287,8 @@ app.post('/api/projects/:name/updates', authWrite, async (c) => {
   if (error) return c.json({ error }, 400);
 
   const status = body!.status || 'ok';
-  if (!VALID_STATUSES.has(status)) {
-    return c.json({ error: `status 无效，可选值: ${[...VALID_STATUSES].join(', ')}` }, 400);
+  if (!isUpdateStatus(status)) {
+    return c.json({ error: `status 无效，可选值: ${UPDATE_STATUSES.join(', ')}` }, 400);
   }
 
   const version = typeof body!.version === 'string' ? body!.version.slice(0, 100) : '';
@@ -306,7 +301,7 @@ app.post('/api/projects/:name/updates', authWrite, async (c) => {
     diffUrl = normalized;
   }
   const extraJson = JSON.stringify(body!.extra ?? {});
-  if (extraJson.length > 10000) return c.json({ error: 'extra 过大（上限 10KB）' }, 400);
+  if (extraJson.length > 10000) return c.json({ error: 'extra 过大（上限 10000 字符）' }, 400);
 
   // 去重：相同 version+title+status 在 1 小时内不重复记录。
   // 单条 INSERT ... SELECT ... WHERE NOT EXISTS，避免“查后写”竞态导致双写。
@@ -359,7 +354,7 @@ app.get('/api/projects/:name/updates', authRead, async (c) => {
   let sql = 'SELECT * FROM updates WHERE project_id = ?';
   const params: unknown[] = [project.id];
 
-  if (statusFilter && VALID_STATUSES.has(statusFilter)) {
+  if (statusFilter && isUpdateStatus(statusFilter)) {
     sql += ' AND status = ?';
     params.push(statusFilter);
   }
@@ -642,15 +637,14 @@ app.post('/api/cron/trigger', async (c) => {
   if (!bearer || !(await timingSafeEqualStr(bearer, c.env.CRON_SECRET || ''))) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
-  // type=daily（默认）或 type=weekly
+  // GitHub Actions 调用：health 仅刷新/清理；daily（默认）与 weekly 再推送 Telegram 摘要。
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-  const type = body.type === 'weekly' ? 'weekly' : 'daily';
-  // 执行与 scheduled handler 相同的逻辑
+  const type = body.type === 'health' || body.type === 'weekly' ? body.type : 'daily';
   await refreshAllHealthScores(c.env);
   await cleanupOldData(c.env);
   if (type === 'weekly') {
     await sendTelegramWeeklyDigest(c.env);
-  } else {
+  } else if (type === 'daily') {
     await sendTelegramDigest(c.env);
   }
   return c.json({ ok: true, type, triggered_at: new Date().toISOString() });
