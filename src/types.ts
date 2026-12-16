@@ -1,3 +1,5 @@
+import type { ProjectType, UpdateStatus } from './domain';
+
 export interface Env {
   DB: D1Database;
   API_TOKEN?: string;
@@ -22,7 +24,7 @@ export interface Project {
   id: number;
   name: string;
   label: string;
-  type: string;
+  type: ProjectType;
   icon: string;
   config: string;
   health_score: number;
@@ -36,7 +38,7 @@ export interface Update {
   version: string;
   title: string;
   body: string;
-  status: string;
+  status: UpdateStatus;
   diff_url: string;
   extra: string;
   dedup_key: string;

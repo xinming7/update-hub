@@ -3,13 +3,15 @@
 # Update Hub 冒烟测试
 #   用法：npm run test:smoke
 #   环境变量：
-#     BASE_URL  服务地址（默认 http://localhost:8787）
-#     API_TOKEN 主 Token（默认 local-dev-1，需与服务端一致）
+#     BASE_URL     服务地址（默认 http://localhost:8787）
+#     API_TOKEN    主 Token（默认 local-dev-1，需与服务端一致）
+#     CRON_SECRET  Cron trigger 密钥（默认 local-cron-1，需与服务端一致）
 # ============================================================
 set -u
 
 BASE_URL="${BASE_URL:-http://localhost:8787}"
 TOKEN="${API_TOKEN:-local-dev-1}"
+CRON_SECRET="${CRON_SECRET:-local-cron-1}"
 AUTH_PREFIX="$(printf 'QXV0aG9yaXphdGlvbjogQmVhcmVyIA==' | base64 -d)"
 PASS=0
 FAIL=0
@@ -60,8 +62,12 @@ key_url() { # key_url <path> → 带 ?key= 的 URL
   printf '%s?%s=%s' "$1" 'key' "$TOKEN"
 }
 
-echo "== 健康检查 =="
+echo "== 健康检查 / 默认公开边界 =="
 req GET /api/health 200
+# CI 与本地示例都不设置 DASHBOARD_PASSWORD，此时根页面和 public API 按约定 fail-open。
+req GET / 200 '' '-'
+req GET /api/public/overview 200 '' '-'
+req GET /api/public/trends 200 '' '-'
 
 echo "== 基础 CRUD =="
 req POST /api/projects 201 '{"name":"smoke-app","label":"冒烟项目","type":"version","icon":"🧪"}'
@@ -138,6 +144,15 @@ req GET /api/projects 401 '' 'wrong-token'
 req GET /api/feed 401 '' '-'
 req GET "$(key_url /api/feed)" 200 '' '-'
 req GET "$(key_url /api/daily-digest)" 200 '' '-'
+
+echo "== Cron Trigger 类型 =="
+req POST /api/cron/trigger 401 '{"type":"health"}' '-'
+req POST /api/cron/trigger 200 '{"type":"health"}' "$CRON_SECRET"
+expect_contains "health 类型透传" '"type":"health"'
+req POST /api/cron/trigger 200 '{"type":"daily"}' "$CRON_SECRET"
+expect_contains "daily 类型透传" '"type":"daily"'
+req POST /api/cron/trigger 200 '{"type":"weekly"}' "$CRON_SECRET"
+expect_contains "weekly 类型透传" '"type":"weekly"'
 
 echo "== 删除项目（事务清理）=="
 req DELETE "/api/projects/${PROJ_ID}" 200

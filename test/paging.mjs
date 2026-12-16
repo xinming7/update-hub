@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const src = readFileSync('/Users/liujiaming/Ai/project/update-hub/src/html/dashboard.ts', 'utf8');
+const src = readFileSync(new URL('../src/html/dashboard.ts', import.meta.url), 'utf8');
 
 // 与 dashboard.ts 内联实现保持一致的两段纯逻辑（改动时必须同步）
 const PAGE_SIZE = 10;

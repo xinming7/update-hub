@@ -24,7 +24,7 @@
 - **Token / 密码优先用 `Authorization: Bearer` 传递**。URL `?key=` 仅建议给 RSS 阅读器使用——URL 会进浏览器历史、代理与访问日志，等同于凭据泄露面。
 - Webhook URL 做了内网地址拦截（含 IPv4-mapped IPv6），但**无法防御 DNS 解析到内网**（rebinding）；对高安全场景建议再加出网代理白名单。
 - 认证失败有限速：口令 5 次 / Token 10 次（15 分钟窗口），超限返回 429。
-- 每日汇总推送二选一：本项目的 scheduled 推送（配置 `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` 后生效）或 apple-update-checker 的 `daily-digest.yml` 工作流，**不要同时启用**，否则重复推送。
+- 每日汇总推送二选一：本项目由 GitHub Actions 调用 `/api/cron/trigger` 推送（配置 `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` 后生效）或 apple-update-checker 的 `daily-digest.yml` 工作流，**不要同时启用**，否则重复推送。
 
 ## 支持的检测类型
 
@@ -69,7 +69,8 @@ npm run db:seed:remote
 ```bash
 # 本地密钥写入 .dev.vars（已在 .gitignore）
 cat > .dev.vars <<'EOF'
-API_TOKEN=uh_local_dev_token
+API_TOKEN=local-dev-1
+CRON_SECRET=local-cron-1
 EOF
 
 npm run dev
@@ -84,7 +85,7 @@ npm run deploy
 
 # 主 Token（推荐用 secret，不要写进 wrangler.toml）
 wrangler secret put API_TOKEN
-# 仪表盘密码（可选）
+# 仪表盘密码（公网必设；本地可省略）
 wrangler secret put DASHBOARD_PASSWORD
 ```
 
@@ -97,39 +98,39 @@ wrangler secret put DASHBOARD_PASSWORD
 
 ### 5. 定时任务
 
-定时任务由 **GitHub Actions** 驱动，不用 Cloudflare cron。`.github/workflows/cron.yml` 按
-`'0 3 * * *'`（北京 11:00 健康度刷新 + 日志清理）、`'0 12 * * *'`（北京 20:00 每日汇总）、
-`'0 12 * * 5'`（周五周报）触发，POST `${WORKER_URL}/api/cron/trigger` 并带 `Bearer CRON_SECRET`。
+定时任务由 **GitHub Actions** 驱动，不用 Cloudflare cron。`.github/workflows/cron.yml` 只有两条 schedule：
+`'0 3 * * *'`（北京 11:00，`health`：健康度刷新 + 日志清理）与 `'0 12 * * *'`（北京 20:00，非周五 `daily`、
+周五 `weekly`），并保留 `workflow_dispatch`。工作流把类型传给 `POST ${WORKER_URL}/api/cron/trigger`，
+并带 `Bearer CRON_SECRET`；`type` 省略时为 `daily`，`health` 不推送摘要。
 
 需要设置仓库变量 `WORKER_URL` 与仓库 secret `CRON_SECRET`，任一为空则该工作流立即失败。
 
-Worker 只导出 `fetch`、没有 `scheduled` handler，所以 `wrangler.toml` 里**不要**加 `[triggers]`——
-那既是死配置（触发后什么都不做），又会占账号的 Cloudflare cron 配额导致 deploy 报 `code: 10072`。
+Worker 只导出 `fetch`、没有 `scheduled` handler；`wrangler.toml` 不应出现 `[triggers]`（`npm run test:invariants` 会拦截）。
 
 ## 安全设计
 
 - **Token 只存 SHA-256 哈希**，明文仅在创建时返回一次；旧版明文 Token 在首次使用时自动升级为哈希。
 - **权限分级** `read` / `write` / `admin`：读接口要求 `read`，写接口要求 `write`，
   只有 `admin` Token 才能签发含 `admin` 权限的 Token（防自我提权）。
-- **仪表盘密码**（`DASHBOARD_PASSWORD`）只读权限，通过 `?key=*** 或 Bearer 提供。
+- **仪表盘密码**（`DASHBOARD_PASSWORD`）只读权限，通过 `?key=` 或 Bearer 提供。
 - **XSS 防护**：前端统一转义；`icon` 限制字符集；`diff_url` 仅允许 `http/https`。
 - **Webhook 防 SSRF**：仅允许 http/https 公网地址，拒绝回环/内网/链路本地地址，5 秒超时，
   签名头为 `X-Hub-Signature-256`（HMAC-SHA256）。
 - **邮件防护**：收发件人严格校验并剔除 CR/LF（防头注入），DATA 自动 dot-stuffing，
   服务器不支持 STARTTLS 时拒绝发送（不落明文口令）。
-- **RSS/公开接口**同样需要凭据（`?key=*** 或 `?token=`），避免"设了密码但 feed 公开"的绕过。
+- **RSS / 汇总接口**同样需要凭据（`?key=` / `?token=` 或 Bearer）。`/api/public/*` 仅在设置 `DASHBOARD_PASSWORD` 后鉴权，公网部署务必设置。
 
 ## API 文档
 
 ### 鉴权
 
-除 `/api/health`、`/api/unsubscribe` 外的所有接口都需要凭据：
+除 `/api/health`、`/api/unsubscribe` 以及未设置 `DASHBOARD_PASSWORD` 时的 `/api/public/*` 外，接口都需要凭据：
 
 ```
 Authorization: Bearer <token>
 ```
 
-RSS / 汇总等不便设置 Header 的场景可用查询参数：`?key=*** 或 `?token=<token>`。
+RSS / 汇总等不便设置 Header 的场景可用查询参数：`?key=` 或 `?token=<token>`。
 
 权限：`read`（读）、`write`（写）、`admin`（全部 + 签发 Token）。
 
@@ -173,7 +174,7 @@ curl -X POST https://<your-worker>/api/projects/my-scraper/updates \
 - `diff_url`：仅支持 `http/https`
 - **去重**：相同 `version+title+status` 在 1 小时内只记录一次，重复上报返回
   `{"recorded":true,"deduplicated":true}`
-- 长度限制：`version` 100 / `title` 300 / `body` 10000 / `extra` 10KB
+- 长度限制：`version` 100 / `title` 300 / `body` 10000 / `extra` 10000 字符
 
 ### 查询
 
@@ -197,7 +198,10 @@ curl "https://<your-worker>/api/public/overview" -H "Authorization: Bearer ***"
 ### RSS / Atom
 
 ```bash
-curl "https://<your-worker>/api/feed?key=*** /api/projects/my-scraper/feed?key=*** Feed 阅读器的地址栏里携带 `?key=` 即可。
+curl "https://<your-worker>/api/feed?key=***"
+curl "https://<your-worker>/api/projects/my-scraper/feed?key=***"
+# Feed 阅读器的地址栏里携带 ?key= 即可。
+```
 
 ### Token 管理
 
@@ -327,13 +331,15 @@ fi
 ## 开发与测试
 
 ```bash
-npm run typecheck     # TypeScript 检查
-npm run test:unit     # 单元测试（SSRF/限速/RSS/Telegram 截断，无需 dev server）
-npm run test:smoke    # 冒烟测试（需先启动 dev server）
+npm run typecheck       # TypeScript 检查
+npm run test:unit       # 单元测试（SSRF/CORS/cron/分页/Telegram 等，无需 dev server）
+npm run test:invariants # 仓库与 AI 上下文不变量
+npm run check           # typecheck + unit + invariants
+npm run test:smoke      # 冒烟测试（需先启动 dev server）
 ```
 
-CI（`.github/workflows/ci.yml`）会在每次 push/PR 时执行：类型检查 → 建表 → 启动 dev server →
-55 项冒烟测试（含防提权、XSS、SSRF、鉴权边界、去重、分页）→ 迁移脚本校验。
+CI（`.github/workflows/ci.yml`）会在每次 push/PR 时执行：`npm run check` → 建表 → 启动 dev server →
+冒烟测试 → 迁移脚本校验。
 
 ## 免费额度
 
@@ -342,5 +348,5 @@ Cloudflare Workers 免费计划：
 - D1: 每天 5M 读 + 100K 写
 - 足够个人/小团队使用
 
-> 提示：使用统计会为每个 API 请求写一条日志（每天自动清理 30 天前的记录）。
+> 提示：使用统计会为每个非 health/public 的 `/api/*` 请求写一条日志（每天自动清理 30 天前的记录）。
 > 请求量大时可考虑关掉 `src/index.ts` 中的使用统计中间件。
