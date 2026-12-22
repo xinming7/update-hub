@@ -350,3 +350,7 @@ Cloudflare Workers 免费计划：
 
 > 提示：使用统计会为每个非 health/public 的 `/api/*` 请求写一条日志（每天自动清理 30 天前的记录）。
 > 请求量大时可考虑关掉 `src/index.ts` 中的使用统计中间件。
+
+## 许可
+
+本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，仅允许非商业用途。商业使用需另行取得版权所有者授权。
